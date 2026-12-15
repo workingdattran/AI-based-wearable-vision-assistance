@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Environment & Secrets (NEVER commit .env or API keys)
+.env
+*.local
+
+# AI Model Weights & Benchmark Outputs (auto-downloaded on run)
+*.pt
+*.onnx
+*.bin
+*.task
+.tts_cache/
+ablation_report*.json
+
+# Frontend (Node / Vite)
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

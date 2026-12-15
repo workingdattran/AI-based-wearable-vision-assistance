@@ -1,0 +1,34 @@
+# =============================================================================
+# AIris Backend Dependencies (Python 3.10+)
+# =============================================================================
+
+# --- Web Server & Data Contracts ---
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+pydantic-settings>=2.6.0
+python-dotenv>=1.0.1
+httpx>=0.27.2
+requests>=2.32.3
+websockets>=13.1
+
+# --- Computer Vision & Active Guidance (Module 1 & 2) ---
+opencv-python>=4.10.0.84
+numpy>=1.26.4,<2.0.0
+ultralytics>=8.3.0
+mediapipe>=0.10.14
+Pillow>=10.4.0
+
+# --- Scene Description (Module 3A: BLIP + Groq Llama 3) ---
+torch>=2.3.0
+torchvision>=0.18.0
+transformers>=4.45.0
+groq>=0.11.0
+
+# --- Handsfree Voice & Audio Dispatcher (Module 3B & 3C) ---
+faster-whisper>=1.0.3
+sounddevice>=0.5.0
+webrtcvad-wheels>=2.0.14
+edge-tts>=6.1.12
+pyttsx3>=2.91
+pygame>=2.6.0
