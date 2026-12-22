@@ -1,179 +1,70 @@
-# AIris — Hệ thống Kính Trợ Lý Thị Giác Thời Gian Thực (ESP32-S3 CAM + FastAPI + React)
+# AIris — Hệ thống Trợ lý Thị giác Thông minh Hỗ trợ Người Khiếm thị
 
-**AIris** là hệ thống trợ lý thị giác thời gian thực dành cho người khiếm thị theo kiến trúc **Thin-Edge / Fat-PC**:
-- **Thin-Edge (Kính đeo):** Chỉ dùng duy nhất **ESP32-S3 CAM (OV2640 + OPI PSRAM)** truyền luồng HTTP MJPEG qua Wi-Fi LAN (không dùng mic/loa trên ESP32).
-- **Fat-PC (Máy tính):** Xử lý toàn bộ AI Vision (**YOLO26s / YOLOv8s + MediaPipe Hands + BLIP + Groq Llama 3**), nhận diện giọng nói (**Mic PC + WebRTC VAD + Faster-Whisper offline**), tổng hợp giọng nói (**Edge-TTS + Pyttsx3 fallback + Proximity Beeps**) và **PC Dashboard** (React + TypeScript + Vite + Tailwind CSS).
+Phiên bản tinh gọn hỗ trợ **tiếng Việt hoàn toàn** của hệ thống trợ lý thị giác AIris (kế thừa và cải tiến từ [rajin-khan/AIris](https://github.com/rajin-khan/AIris)), chạy ổn định trên webcam laptop và hỗ trợ mở rộng sang phần cứng đeo **ESP32-CAM (OV2640)**.
 
----
+## Tính năng cốt lõi
 
-## 1. Ba chế độ cốt lõi (3 Core Modes)
+1. **Hướng dẫn tìm đồ chủ động (Activity Guide):**
+   - Kết hợp **YOLO26s + BoT-SORT** (nhận diện 80 lớp đồ vật COCO, giữ ổn định ID và bù chuyển động camera CMC) cùng **MediaPipe Hands** (21 điểm mốc khớp bàn tay).
+   - Dẫn đường bàn tay theo 3 chiều (trái/phải, lên/xuống, gần/xa) theo thời gian thực (~10 FPS, nhịp đọc chỉ dẫn 3 giây/lần), tích hợp vùng chết 5%, ước lượng độ sâu đơn camera ($R_{\text{depth}} = A_o / A_h$), xác nhận chạm vật ($\text{IoU}$ / $\text{OverlapRatio}$ / dự phòng che khuất) và phản hồi thích nghi (`handle_feedback`).
+2. **Mô tả khung cảnh theo yêu cầu trên 1 khung hình (On-Demand Scene Description):**
+   - Chỉ chụp và phân tích đúng **1 khung hình** khi người dùng yêu cầu (bằng nút bấm hoặc giọng nói), độ trễ 1–3 giây.
+   - Kết hợp **YOLO26s** (vật thể + vị trí trái/trước mặt/phải), **BLIP-large** (nạp trễ, hiểu ngữ cảnh tổng thể $\le 50$ token) và **Groq LLM** (tổng hợp 1–2 câu tiếng Việt tự nhiên; tự động chuyển về chế độ ghép câu tiếng Việt cục bộ nếu không có API key).
+3. **Điều khiển & phản hồi hoàn toàn bằng tiếng Việt:**
+   - Nhận diện lệnh rảnh tay qua Web Speech API (`vi-VN`, hỗ trợ so khớp không dấu) và tùy chọn Whisper cục bộ.
+   - Tổng hợp giọng đọc tiếng Việt 2 tầng: trình duyệt `SpeechSynthesis` (`vi-VN`) ưu tiên + `gTTS` máy chủ FastAPI dự phòng.
+4. **Kiến trúc tinh gọn:** Đã lược bỏ hoàn toàn các mô-đun phát hiện té ngã, chấm điểm rủi ro và gửi email cảnh báo.
 
-1. **Active Guidance Mode (Dẫn đường chạm vật thể 3D):**
-   - Nhận tên vật thể Tiếng Việt/Tiếng Anh (VD: *"tìm chai nước"* → `bottle`).
-   - Kết hợp **YOLO26s** (tự fallback **YOLOv8s**) + **MediaPipe Hands** + **EMA Smoothing** ($\alpha = 0.30$) + **Hysteresis / Deadzone** (`8%`) + **Depth Heuristic** (trục Z) + tự động chuẩn hóa trục X theo `camera_facing` (`away` / `user`).
-   - Xác nhận chạm mục tiêu khi $\text{IoU} > 0.15$ hoặc khoảng cách tâm $< 0.08$ trong 3 frame liên tiếp → phát chuông và thông báo ưu tiên **P1**.
-2. **Scene Description Mode (Mô tả khung cảnh & Cảnh báo an toàn):**
-   - Chạy **BLIP** cục bộ + **Groq API (Llama 3)** với `timeout = 3.0s` theo nguyên tắc **Safety-First** (cảnh báo vật cản/nguy hiểm ở câu đầu tiên, ưu tiên **P0 barge-in**).
-   - **Offline Fallback bắt buộc:** Tự chuyển sang bộ tạo câu cảnh báo cục bộ từ BLIP + YOLO khi mất mạng hoặc timeout, tuyệt đối không crash.
-3. **Handsfree Voice Mode (Điều khiển rảnh tay 100% trên PC):**
-   - **Mic PC + WebRTC VAD + Push-to-Talk (giữ phím `Space`)** + **Faster-Whisper offline** + **Intent Parser Việt/Anh**.
-   - **AudioDispatcher** với hàng đợi 3 mức ưu tiên: **P0** (nguy hiểm / Watchdog, ngắt ngang) > **P1** (xác nhận lệnh & chạm vật) > **P2** (chỉ dẫn hướng & mô tả cảnh) + **Audio Cues** (tiếng bíp tăng tần số khi tay tiến sát vật thể).
-
----
-
-## 2. Cấu trúc thư mục
+## Cấu trúc dự án
 
 ```text
-airis-esp32/
-├── firmware/esp32_s3_mjpeg/esp32_s3_mjpeg.ino   # Firmware ESP32-S3 CAM (PSRAM, fb_count=2, GRAB_LATEST)
-├── backend/
-│   ├── main.py                                  # FastAPI REST + WebSocket + /video_feed MJPEG
-│   ├── config.py                                # Cấu hình tập trung & LiveTuningConfig
-│   ├── schemas.py                               # Data Contracts (Pydantic v2)
-│   ├── core/
-│   │   ├── frame_buffer.py                      # LatestFrameBuffer (Drop-Oldest, size=1)
-│   │   └── state_machine.py                     # Điều phối IDLE / ACTIVE_GUIDANCE / SCENE_DESCRIPTION
-│   ├── services/
-│   │   ├── camera_service.py                    # Module 1: ESP32-S3 / Webcam, Hot-swap, Watchdog 2.5s, Auto-QVGA
-│   │   ├── active_guidance.py                   # Module 2: YOLO + MediaPipe + EMA + Depth Heuristic
-│   │   ├── scene_description.py                 # Module 3A: BLIP + Groq + Offline Fallback
-│   │   ├── voice_controller.py                  # Module 3B: Mic PC + WebRTC VAD + Whisper + Intent Parser
-│   │   └── audio_dispatcher.py                  # Module 3C: P0/P1/P2 Queue + Edge-TTS/Pyttsx3 + Beep Cues
-│   ├── tests/                                   # Script test độc lập từng giai đoạn
-│   ├── ablate.py                                # Benchmark FPS, latency từng khâu & ablation bật/tắt EMA
-│   └── requirements.txt
-└── frontend/                                    # Module 4: React + TypeScript + Vite + Tailwind Dashboard
+├── AIris-System/
+│   ├── backend/          # FastAPI Server, YOLO26s + BoT-SORT, MediaPipe, BLIP, TTS/STT
+│   ├── frontend/         # Giao diện web React + TypeScript + Vite + Voice Control (vi-VN)
+│   └── start_airis.ps1   # Script khởi chạy nhanh cả Backend & Frontend trên Windows
+└── Documentation/
+    ├── LaTeX_Report/     # Báo cáo LaTeX hoàn chỉnh (HUST) và hình vẽ minh họa
+    ├── Thong_so_Chuc_nang_va_Phi_chuc_nang_AIris.docx
+    ├── Khoi_Activity_Guide_AIris.pptx
+    └── Khoi_Scene_Description_AIris.pptx
 ```
 
----
+## Cài đặt và Chạy hệ thống (Windows)
 
-## 3. Nạp Firmware ESP32-CAM / ESP32-S3 CAM (OV3660 / OV2640)
-
-1. Mở [esp32_s3_mjpeg.ino](firmware/esp32_s3_mjpeg/esp32_s3_mjpeg.ino) bằng **Arduino IDE 2.x** (đã cài gói board `esp32` của Espressif).
-2. Điền `WIFI_SSID` và `WIFI_PASSWORD` cùng mạng LAN với PC.
-3. Chọn đúng macro board ở mục `2. CAMERA BOARD PINOUT SELECTION` trong file `.ino`:
-   - **ESP32-CAM AI-Thinker + OV3660 (mặc định):** giữ `#define CAMERA_MODEL_AI_THINKER`.
-     - **Tools → Board:** `AI Thinker ESP32-CAM`
-     - **Tools → Partition Scheme:** `Huge APP (3MB No OTA/1MB SPIFFS)`
-   - **ESP32-S3 CAM (nếu dùng S3):** đổi sang `#define CAMERA_MODEL_ESP32S3_EYE` (hoặc `CAMERA_MODEL_XIAO_ESP32S3`), chọn **PSRAM:** `OPI PSRAM`.
-   - *(Firmware tự động phát hiện cảm biến **OV3660** để bật `vflip=1`, `brightness=+1`, `saturation=-2` và `jpeg_quality=14`.)*
-4. Nạp code, mở **Serial Monitor (`115200 baud`)** để xem cảm biến phát hiện (`OV3660`) và lấy địa chỉ IP (VD: `192.168.1.100`):
-   - Luồng MJPEG: `http://<ESP32_IP>:81/stream`
-   - Điều khiển độ phân giải / lật ảnh: `http://<ESP32_IP>/control?res=qvga` hoặc `?var=vflip&val=0`
-
----
-
-## 4. Cài đặt & Chạy trên Windows (PowerShell)
-
-**Yêu cầu:** Python `3.10+`, Node.js `18+`.
-
+### 1. Cấu hình biến môi trường (tùy chọn Groq LLM)
+Sao chép file mẫu cấu hình và điền khóa API Groq miễn phí (lấy tại [console.groq.com/keys](https://console.groq.com/keys)):
 ```powershell
-cd airis-esp32
+Copy-Item AIris-System\backend\.env.example AIris-System\backend\.env
+# Mở AIris-System\backend\.env và bỏ dấu # ở dòng GROQ_API_KEY=...
+```
+*(Nếu không điền khóa Groq, hệ thống vẫn hoạt động bình thường ở chế độ dự phòng tiếng Việt cục bộ.)*
 
-# 1. Tạo môi trường ảo Python & cài Backend dependencies
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install --upgrade pip
-pip install -r backend\requirements.txt
+### 2. Cài đặt Backend (Python 3.11)
+```powershell
+cd AIris-System\backend
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+*(Trọng số `yolo26s.pt` sẽ được Ultralytics tự động tải ở lần chạy đầu tiên.)*
 
-# 2. Tạo file .env (tùy chọn điền GROQ_API_KEY & AIRIS_ESP32_IP)
-Copy-Item .env.example .env
-
-# 3. Cài Frontend dependencies
-cd frontend
+### 3. Cài đặt Frontend (Node.js 18+)
+```powershell
+cd AIris-System\frontend
 npm install
-cd ..
 ```
 
-**Chạy hệ thống (2 cửa sổ Terminal):**
+### 4. Khởi chạy hệ thống
+Chạy script khởi động nhanh từ thư mục gốc:
 ```powershell
-# Terminal 1 (Backend FastAPI)
-.\.venv\Scripts\Activate.ps1
-uvicorn backend.main:app --host 0.0.0.0 --port 8000
-
-# Terminal 2 (Frontend React Dashboard)
-cd frontend
-npm run dev
+.\AIris-System\start_airis.ps1
 ```
-Truy cập PC Dashboard tại: **http://localhost:5173**
+Hoặc chạy thủ công từng tiến trình:
+- **Backend:** `cd AIris-System\backend; .\venv\Scripts\python.exe main.py` (chạy tại `http://localhost:8000`)
+- **Frontend:** `cd AIris-System\frontend; npm run dev` (mở trình duyệt tại `http://localhost:5173`)
 
----
+> **Gợi ý:** Nên mở ứng dụng trên **Microsoft Edge** hoặc **Google Chrome** để hỗ trợ tốt Web Speech API (`vi-VN`) và giọng đọc tiếng Việt tích hợp.
 
-## 5. Cài đặt & Chạy trên macOS (zsh)
+## Ghi nhận nguồn gốc
 
-**Yêu cầu:** Python `3.10+`, Node.js `18+`, Homebrew (`portaudio` cho `sounddevice`).
-
-```bash
-cd airis-esp32
-
-# 1. Cài PortAudio (nếu chưa có)
-brew install portaudio
-
-# 2. Tạo venv & cài Backend dependencies
-python3 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -r backend/requirements.txt
-
-# 3. Tạo file .env
-cp .env.example .env
-
-# 4. Cài Frontend dependencies
-cd frontend && npm install && cd ..
-```
-
-**Chạy hệ thống (2 cửa sổ Terminal):**
-```bash
-# Terminal 1 (Backend FastAPI)
-source .venv/bin/activate
-uvicorn backend.main:app --host 0.0.0.0 --port 8000
-
-# Terminal 2 (Frontend React Dashboard)
-cd frontend && npm run dev
-```
-*(Lưu ý macOS: Cấp quyền Microphone & Camera cho Terminal/VS Code trong **System Settings → Privacy & Security**.)*
-
----
-
-## 6. Lệnh giọng nói hỗ trợ (Tiếng Việt & Tiếng Anh)
-
-| Ý định (`intent`) | Câu lệnh Tiếng Việt ví dụ | Câu lệnh Tiếng Anh ví dụ |
-|---|---|---|
-| `START_ACTIVE_GUIDANCE` | *"tìm chai nước"*, *"lấy giúp tôi cái cốc"*, *"điện thoại đâu rồi"* | *"find my bottle"*, *"locate cell phone"* |
-| `SWITCH_SCENE` | *"mô tả cảnh"*, *"xung quanh có gì"*, *"phía trước có gì"* | *"describe scene"*, *"what is ahead"* |
-| `TOGGLE_CAM` | *"đổi camera"*, *"chuyển webcam"*, *"chuyển ESP"* | *"switch camera"*, *"toggle camera"* |
-| `STOP` | *"dừng lại"*, *"tạm dừng"* | *"stop"*, *"pause"*, *"idle"* |
-| `CONFIRM_YES` / `CONFIRM_NO` | *"có"*, *"đúng rồi"* / *"không"*, *"hủy"* | *"yes"*, *"confirm"* / *"no"*, *"cancel"* |
-
-> **Môi trường ồn:** Nhấn giữ phím **`Space`** trên Dashboard để dùng **Push-to-Talk** (tạm bỏ qua VAD).
-
----
-
-## 7. Test độc lập & Benchmark Ablation (`ablate.py`)
-
-```powershell
-# Test Module 1 (Camera + Hot-swap + Watchdog)
-python -m backend.tests.test_camera --source webcam
-
-# Test Module 2 (Active Guidance: YOLO + MediaPipe + EMA + Depth)
-python -m backend.tests.test_active_guidance --target "chai nước"
-
-# Test Module 3 (Intent / Audio Barge-in / Scene Fallback / Voice)
-python -m backend.tests.test_phase3 --test intent
-python -m backend.tests.test_phase3 --test audio
-python -m backend.tests.test_phase3 --test scene
-python -m backend.tests.test_phase3 --test voice
-
-# Chạy Benchmark FPS, Latency từng khâu & So sánh bật/tắt EMA
-python -m backend.ablate --source webcam --target "chai nước" --frames 100 --output ablation_report.json
-# Hoặc chạy kèm đo Scene Description (BLIP + Groq/Fallback):
-python -m backend.ablate --source esp32_s3 --ip 192.168.1.100 --frames 100 --include-scene
-```
-
----
-
-## 8. Xử lý sự cố nhanh
-
-- **ESP32-S3 báo `PSRAM not found`:** Kiểm tra lại **Tools → PSRAM → OPI PSRAM** trong Arduino IDE trước khi nạp.
-- **Mất mạng / không có `GROQ_API_KEY`:** Hệ thống tự động chạy **Offline Fallback** (BLIP + YOLO) và `pyttsx3` TTS mà không dừng chương trình.
-- **Không có micro trên PC:** Backend tự bỏ qua `VoiceController` và bạn vẫn có thể điều khiển đầy đủ bằng nút trên Dashboard hoặc ô **Gõ lệnh giọng nói test**.
+Dự án được phát triển, tinh gọn và Việt hóa dựa trên nền tảng mã nguồn mở [AIris](https://github.com/rajin-khan/AIris) của Rajin Khan & Saumik Saha Kabbya.

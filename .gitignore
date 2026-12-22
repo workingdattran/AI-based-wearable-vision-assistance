@@ -1,30 +1,64 @@
+# ===========================
+# AIris Project .gitignore
+# ===========================
+
+# OS & Office temporary files
+.DS_Store
+*.DS_Store
+Thumbs.db
+Desktop.ini
+~$*
+
 # Python
+*/__pycache__/
 __pycache__/
 *.py[cod]
-*.egg-info/
+*.pyo
+*.pyd
+.Python
+*.so
 .venv/
 venv/
+ENV/
 env/
+.eggs/
+*.egg-info/
+*.egg
 
-# Environment & Secrets (NEVER commit .env or API keys)
+# Node.js / Frontend build
+node_modules/
+dist/
+.npm
+*.tsbuildinfo
+
+# Environment & Secrets (keep .env.example template only)
 .env
-*.local
+.env.*
+!.env.example
+AIris-System/backend/.env
+AIris-System/backend/config.yaml
+AIris-System/backend/environment.yml
 
-# AI Model Weights & Benchmark Outputs (auto-downloaded on run)
-*.pt
-*.onnx
-*.bin
-*.task
-.tts_cache/
-ablation_report*.json
-
-# Frontend (Node / Vite)
-frontend/node_modules/
-frontend/dist/
-frontend/.vite/
-
-# IDE & OS
-.vscode/
+# IDE & Editors
 .idea/
-.DS_Store
-Thumbs.db
+.vscode/
+*.swp
+*.swo
+*~
+.project
+.settings/
+
+# ML Model weights (auto-downloaded at runtime)
+*.pt
+*.pth
+*.onnx
+*.h5
+*.pkl
+
+# Logs, Temp & Generated Recordings
+*.log
+*.tmp
+*.temp
+**/recordings/*.json
+**/recordings/*.wav
+**/recordings/*.mp3
