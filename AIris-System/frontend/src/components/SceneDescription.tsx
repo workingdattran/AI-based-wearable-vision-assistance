@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import {
   Volume2,
+  VolumeX,
   Eye,
   Sparkles,
   Loader2,
@@ -9,6 +10,8 @@ import {
   Camera,
   Box,
   History,
+  Mic,
+  MicOff,
 } from "lucide-react";
 import {
   apiClient,
@@ -20,11 +23,15 @@ import { getVoiceControlService } from "../services/voiceControl";
 interface SceneDescriptionProps {
   cameraOn: boolean;
   voiceOnlyMode?: boolean;
+  pendingSceneQuery?: string | null;
+  onPendingSceneQueryHandled?: () => void;
 }
 
 export default function SceneDescription({
   cameraOn,
   voiceOnlyMode = false,
+  pendingSceneQuery = null,
+  onPendingSceneQueryHandled,
 }: SceneDescriptionProps) {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [autoSpeak, setAutoSpeak] = useState(true);
@@ -37,13 +44,24 @@ export default function SceneDescription({
   const [frameUrl, setFrameUrl] = useState<string | null>(null);
   const [snapshotUrl, setSnapshotUrl] = useState<string | null>(null);
   const [history, setHistory] = useState<SceneHistoryEntry[]>([]);
+  const [isDictating, setIsDictating] = useState(false);
+  const [lastVoiceQuery, setLastVoiceQuery] = useState<string>("");
 
-  const frameIntervalRef = useRef<number | null>(null);
+  const frameLoopActiveRef = useRef<boolean>(false);
+  const frameTimeoutRef = useRef<number | null>(null);
   const previousFrameUrlRef = useRef<string | null>(null);
   const snapshotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isAnalyzingRef = useRef(false);
+  const isDictatingRef = useRef(false);
+  const dictationSilenceTimerRef = useRef<number | null>(null);
+  const latestInterimTextRef = useRef<string>("");
+  const cameraOnRef = useRef(cameraOn);
   const voiceControlRef = useRef(getVoiceControlService());
   const describeButtonRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    cameraOnRef.current = cameraOn;
+  }, [cameraOn]);
 
   useEffect(() => {
     loadHistory();
@@ -66,10 +84,10 @@ export default function SceneDescription({
     }
   };
 
-  const handleDescribeScene = useCallback(async () => {
-    if (!cameraOn) {
+  const handleDescribeScene = useCallback(async (spokenQuery?: string) => {
+    if (!cameraOnRef.current) {
       const msg = "Hãy bật camera trước khi mô tả khung cảnh.";
-      if (voiceOnlyMode) {
+      if (voiceOnlyMode || autoSpeak) {
         voiceControlRef.current.markUserInteracted();
         voiceControlRef.current.speakText(msg, true);
       } else {
@@ -81,6 +99,9 @@ export default function SceneDescription({
     if (isAnalyzingRef.current) return;
     isAnalyzingRef.current = true;
     setIsAnalyzing(true);
+    if (spokenQuery) {
+      setLastVoiceQuery(spokenQuery);
+    }
 
     // Quick audio cue so visually impaired users know processing started
     if (voiceOnlyMode || autoSpeak) {
@@ -103,16 +124,17 @@ export default function SceneDescription({
         }, 3500);
       }
 
+      // Speak result cleanly WITHOUT overlapping the "Đang quan sát..." cue (uses same HTML5 Audio / E13 pipeline as ActivityGuide)
       if (voiceOnlyMode || autoSpeak) {
         voiceControlRef.current.markUserInteracted();
-        voiceControlRef.current.speakText(result.description, true);
+        voiceControlRef.current.speakText(result.description, false);
       }
 
       await loadHistory();
     } catch (error) {
       console.error("Error describing scene:", error);
       const errMsg = "Không thể mô tả khung cảnh lúc này. Hãy thử lại.";
-      if (voiceOnlyMode) {
+      if (voiceOnlyMode || autoSpeak) {
         voiceControlRef.current.speakText(errMsg, true);
       } else {
         alert(errMsg);
@@ -121,32 +143,107 @@ export default function SceneDescription({
       isAnalyzingRef.current = false;
       setIsAnalyzing(false);
     }
-  }, [cameraOn, cameraFacingTowardsUser, voiceOnlyMode, autoSpeak]);
+  }, [cameraFacingTowardsUser, voiceOnlyMode, autoSpeak]);
 
-  // Voice control setup for on-demand description
+  // Voice control setup for on-demand description (Voice-Only mode)
   useEffect(() => {
     if (!voiceOnlyMode) return;
 
     const voiceControl = voiceControlRef.current;
-    const unregister = voiceControl.registerCommandCallback((command) => {
+    const unregister = voiceControl.registerCommandCallback((command, transcript) => {
       if (command === "describe_scene") {
-        if (describeButtonRef.current) {
-          describeButtonRef.current.click();
-        } else {
-          handleDescribeScene();
-        }
+        handleDescribeScene(transcript);
       }
     });
 
     return () => unregister();
   }, [voiceOnlyMode, handleDescribeScene]);
 
-  // Lightweight live camera preview (~5 FPS) — no heavy AI running continuously
+  // Execute pending scene description if user said "mô tả cảnh này" while on Activity Guide tab
+  useEffect(() => {
+    if (pendingSceneQuery && pendingSceneQuery.trim()) {
+      const query = pendingSceneQuery.trim();
+      onPendingSceneQueryHandled?.();
+      handleDescribeScene(query);
+    }
+  }, [pendingSceneQuery, onPendingSceneQueryHandled, handleDescribeScene]);
+
+  // Cleanup dictation on unmount or mode switch
+  useEffect(() => {
+    return () => {
+      if (dictationSilenceTimerRef.current) {
+        clearTimeout(dictationSilenceTimerRef.current);
+        dictationSilenceTimerRef.current = null;
+      }
+      if (isDictatingRef.current) {
+        voiceControlRef.current.stopDictation();
+        isDictatingRef.current = false;
+      }
+    };
+  }, []);
+
+  // Toggle Mic button in normal mode (identical real-time 550ms auto-commit flow to ActivityGuide)
+  const handleToggleVoiceMic = () => {
+    const voiceControl = voiceControlRef.current;
+    voiceControl.markUserInteracted();
+
+    const commitSpoken = (raw: string) => {
+      const spoken = raw.trim();
+      if (!spoken) return;
+      if (dictationSilenceTimerRef.current) {
+        clearTimeout(dictationSilenceTimerRef.current);
+        dictationSilenceTimerRef.current = null;
+      }
+      latestInterimTextRef.current = "";
+      voiceControl.stopDictation();
+      isDictatingRef.current = false;
+      setIsDictating(false);
+      handleDescribeScene(spoken);
+    };
+
+    if (!isDictatingRef.current) {
+      isDictatingRef.current = true;
+      latestInterimTextRef.current = "";
+      setIsDictating(true);
+      voiceControl.startDictation((dictatedText, isFinal) => {
+        const spoken = dictatedText.trim();
+        if (!spoken) return;
+        latestInterimTextRef.current = spoken;
+        setLastVoiceQuery(spoken);
+
+        if (dictationSilenceTimerRef.current) {
+          clearTimeout(dictationSilenceTimerRef.current);
+          dictationSilenceTimerRef.current = null;
+        }
+
+        if (isFinal) {
+          commitSpoken(spoken);
+        } else {
+          dictationSilenceTimerRef.current = window.setTimeout(() => {
+            if (isDictatingRef.current && latestInterimTextRef.current) {
+              commitSpoken(latestInterimTextRef.current);
+            }
+          }, 550);
+        }
+      }, true);
+    } else {
+      if (dictationSilenceTimerRef.current) {
+        clearTimeout(dictationSilenceTimerRef.current);
+        dictationSilenceTimerRef.current = null;
+      }
+      voiceControl.stopDictation();
+      isDictatingRef.current = false;
+      setIsDictating(false);
+    }
+  };
+
+  // Smooth non-overlapping live camera preview (~10 FPS) — no heavy AI running continuously
   useEffect(() => {
     if (!cameraOn) {
-      if (frameIntervalRef.current) {
-        clearInterval(frameIntervalRef.current);
-        frameIntervalRef.current = null;
+      frameLoopActiveRef.current = false;
+      if (frameTimeoutRef.current) {
+        clearTimeout(frameTimeoutRef.current);
+        frameTimeoutRef.current = null;
       }
       if (previousFrameUrlRef.current) {
         URL.revokeObjectURL(previousFrameUrlRef.current);
@@ -157,16 +254,19 @@ export default function SceneDescription({
       return;
     }
 
-    let lastFrameTime = 0;
-    const FRAME_INTERVAL_MS = 200;
+    frameLoopActiveRef.current = true;
+    const TARGET_FRAME_MS = 100;
 
     const updateFrame = async () => {
-      const now = Date.now();
-      if (now - lastFrameTime < FRAME_INTERVAL_MS) return;
-      lastFrameTime = now;
+      if (!frameLoopActiveRef.current || !cameraOnRef.current) return;
+      const startMs = performance.now();
 
       try {
         const nextUrl = await apiClient.getCameraFrame();
+        if (!frameLoopActiveRef.current) {
+          URL.revokeObjectURL(nextUrl);
+          return;
+        }
         if (previousFrameUrlRef.current) {
           URL.revokeObjectURL(previousFrameUrlRef.current);
         }
@@ -180,18 +280,23 @@ export default function SceneDescription({
           console.error("Error getting frame:", error);
         }
       }
+
+      if (frameLoopActiveRef.current) {
+        const elapsed = performance.now() - startMs;
+        frameTimeoutRef.current = window.setTimeout(
+          updateFrame,
+          Math.max(20, TARGET_FRAME_MS - elapsed)
+        );
+      }
     };
 
     updateFrame();
-    frameIntervalRef.current = window.setInterval(
-      updateFrame,
-      FRAME_INTERVAL_MS
-    );
 
     return () => {
-      if (frameIntervalRef.current) {
-        clearInterval(frameIntervalRef.current);
-        frameIntervalRef.current = null;
+      frameLoopActiveRef.current = false;
+      if (frameTimeoutRef.current) {
+        clearTimeout(frameTimeoutRef.current);
+        frameTimeoutRef.current = null;
       }
     };
   }, [cameraOn]);
@@ -248,20 +353,56 @@ export default function SceneDescription({
             </label>
           </div>
 
-          <div className="flex items-center gap-3">
-            <label className="flex items-center gap-1.5 text-xs text-dark-text-secondary cursor-pointer hover:text-dark-text-primary">
-              <input
-                type="checkbox"
-                checked={autoSpeak}
-                onChange={(e) => setAutoSpeak(e.target.checked)}
-                className="w-3.5 h-3.5 rounded border-dark-border bg-dark-bg accent-brand-gold cursor-pointer"
-              />
-              <span>Tự động đọc</span>
-            </label>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                voiceControlRef.current.markUserInteracted();
+                setAutoSpeak((v) => !v);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-all ${
+                autoSpeak || voiceOnlyMode
+                  ? "border-brand-gold/60 bg-brand-gold/15 text-brand-gold"
+                  : "border-dark-border text-dark-text-secondary hover:text-dark-text-primary"
+              }`}
+              title="Tự động đọc mô tả bằng giọng nói (hỗ trợ kính E13)"
+            >
+              {autoSpeak || voiceOnlyMode ? (
+                <Volume2 className="w-3.5 h-3.5" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5" />
+              )}
+              <span>{autoSpeak || voiceOnlyMode ? "Tự đọc: BẬT" : "Tự đọc: TẮT"}</span>
+            </button>
+
+            {!voiceOnlyMode && (
+              <button
+                type="button"
+                onClick={handleToggleVoiceMic}
+                disabled={!cameraOn || isAnalyzing}
+                className={`px-3 py-2 rounded-lg text-sm font-medium border flex items-center gap-1.5 transition-all ${
+                  isDictating
+                    ? "bg-red-600 border-red-500 text-white animate-pulse"
+                    : "bg-dark-surface border-dark-border text-dark-text-secondary hover:text-brand-gold hover:border-brand-gold"
+                } disabled:opacity-50 disabled:cursor-not-allowed`}
+                title={
+                  isDictating
+                    ? "Dừng nghe"
+                    : "Nói yêu cầu mô tả cảnh (VD: 'trước mặt có gì', 'mô tả cảnh này')"
+                }
+              >
+                {isDictating ? (
+                  <MicOff className="w-4 h-4" />
+                ) : (
+                  <Mic className="w-4 h-4" />
+                )}
+                <span>{isDictating ? "Đang nghe..." : "Nói"}</span>
+              </button>
+            )}
 
             <button
               ref={describeButtonRef}
-              onClick={handleDescribeScene}
+              onClick={() => handleDescribeScene()}
               disabled={!cameraOn || isAnalyzing}
               className="px-4 py-2 rounded-lg font-semibold text-sm transition-all flex items-center gap-2
                 bg-brand-gold text-brand-charcoal hover:bg-opacity-90
@@ -369,14 +510,19 @@ export default function SceneDescription({
             </div>
           </div>
 
-          <div className="bg-dark-bg rounded-lg p-3.5 min-h-[76px]">
+          <div className="bg-dark-bg rounded-lg p-3.5 min-h-[76px] space-y-1.5">
+            {lastVoiceQuery && (
+              <p className="text-xs text-purple-300">
+                🎤 Bạn hỏi: "{lastVoiceQuery}"
+              </p>
+            )}
             {currentDescription ? (
               <p className="text-dark-text-primary text-sm leading-relaxed">
-                {currentDescription}
+                🤖 AIris: {currentDescription}
               </p>
             ) : (
               <p className="text-dark-text-secondary text-sm opacity-60">
-                Bấm "Mô tả cảnh này" hoặc nói "trước mặt có gì" để nhận mô tả tiếng Việt.
+                Bấm nút "Nói", "Mô tả cảnh này" hoặc nói "trước mặt có gì" để nhận mô tả tiếng Việt.
               </p>
             )}
           </div>

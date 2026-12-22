@@ -156,6 +156,7 @@ class ActivityGuideService:
         # State management
         self.guidance_stage = "IDLE"
         self.current_instruction = "Hãy bật camera và nhập đồ vật cần tìm."
+        self.guidance_seq: int = 0
         self.instruction_history: List[str] = []
         self.target_objects: List[str] = []
         self.display_target_name: str = "đồ vật"
@@ -185,8 +186,8 @@ class ActivityGuideService:
         self.OBJECT_LOST_GRACE_SEC = 2.5
         self.DISTANCE_THRESHOLD_PIXELS = 100
         self.OCCLUSION_IOU_THRESHOLD = 0.3
-        self.GUIDANCE_UPDATE_INTERVAL_SEC = 3
-        self.POST_SPEECH_DELAY_SEC = 3
+        self.GUIDANCE_UPDATE_INTERVAL_SEC = 2.0
+        self.POST_SPEECH_DELAY_SEC = 2.0
 
         # Font path (cached once for high FPS)
         self.FONT_PATH = os.path.join(os.path.dirname(__file__), "..", "RobotoCondensed-Regular.ttf")
@@ -604,6 +605,7 @@ class ActivityGuideService:
             },
             "stage": self.guidance_stage,
             "instruction": self.current_instruction,
+            "guidance_seq": self.guidance_seq,
             "detected_objects": [
                 {"name": name, "box": box} for name, box in detected_objects.items()
             ],
@@ -769,8 +771,9 @@ class ActivityGuideService:
                     self._update_instruction(guidance)
 
     def _update_instruction(self, new_instruction: str):
-        """Update current instruction"""
+        """Update current instruction and increment sequence so frontend repeats guidance every 2s"""
         self.last_guidance_time = time.time()
+        self.guidance_seq += 1
         if self.current_instruction != new_instruction:
             self.current_instruction = new_instruction
             if not self.instruction_history or self.instruction_history[0] != new_instruction:

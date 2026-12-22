@@ -31,6 +31,7 @@ function App() {
   });
   const [voiceOnlyMode, setVoiceOnlyMode] = useState(false); // Always default to OFF
   const [pendingVoiceTask, setPendingVoiceTask] = useState<string | null>(null);
+  const [pendingSceneQuery, setPendingSceneQuery] = useState<string | null>(null);
   const [currentTranscription, setCurrentTranscription] =
     useState<TranscriptionPayload | null>(null);
   const [micActivity, setMicActivity] = useState<MicActivityState>({
@@ -168,6 +169,14 @@ function App() {
           if (currentMode !== "Activity Guide") {
             setPendingVoiceTask(transcript);
             setMode("Activity Guide");
+          }
+          break;
+
+        case "describe_scene":
+          // If user says "mô tả cảnh này" / "trước mặt có gì" while on Activity Guide, switch to Scene Description and run it
+          if (currentMode !== "Scene Description") {
+            setPendingSceneQuery(transcript || "mô tả cảnh này");
+            setMode("Scene Description");
           }
           break;
 
@@ -461,7 +470,12 @@ function App() {
             onPendingVoiceTaskHandled={() => setPendingVoiceTask(null)}
           />
         ) : (
-          <SceneDescription cameraOn={cameraOn} voiceOnlyMode={voiceOnlyMode} />
+          <SceneDescription
+            cameraOn={cameraOn}
+            voiceOnlyMode={voiceOnlyMode}
+            pendingSceneQuery={pendingSceneQuery}
+            onPendingSceneQueryHandled={() => setPendingSceneQuery(null)}
+          />
         )}
       </main>
 

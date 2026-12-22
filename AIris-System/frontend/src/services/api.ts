@@ -52,6 +52,7 @@ export type ProcessFrameResponse = {
   };
   stage: string;
   instruction: string;
+  guidance_seq?: number;
   detected_objects: Array<{ name: string; box: number[] }>;
   hand_detected: boolean;
   object_location?: number[];

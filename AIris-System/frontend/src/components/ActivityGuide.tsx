@@ -115,7 +115,9 @@ export default function ActivityGuide({
   const dictationSilenceTimerRef = useRef<number | null>(null);
   const latestInterimTextRef = useRef<string>("");
   const [isDictating, setIsDictating] = useState(false);
+  const [guidanceSeq, setGuidanceSeq] = useState(0);
   const lastSpokenInstructionRef = useRef<string>("");
+  const lastSpokenSeqRef = useRef<number>(-1);
 
   // Keep latest state in refs so voice callback never tears down dictation on state changes
   const taskInputValueRef = useRef(taskInput);
@@ -185,22 +187,26 @@ export default function ActivityGuide({
     setGuidanceLog([]);
   }, []);
 
-  // Auto-read instructions & confirmation questions cleanly WITHOUT overlapping previous speech
+  // Auto-read instructions continuously every 2s (via guidanceSeq) & confirmation questions cleanly WITHOUT overlapping
   useEffect(() => {
     if (!voiceOnlyMode && !autoSpeak) {
       return;
     }
 
+    const seqChanged = guidanceSeq > 0 && guidanceSeq !== lastSpokenSeqRef.current;
+    const textChanged = currentInstruction !== lastSpokenInstructionRef.current;
+
     if (
       currentInstruction &&
-      currentInstruction !== lastSpokenInstructionRef.current &&
+      (seqChanged || textChanged) &&
       currentInstruction !== "Hãy bật camera và nhập đồ vật cần tìm."
     ) {
       lastSpokenInstructionRef.current = currentInstruction;
+      lastSpokenSeqRef.current = guidanceSeq;
       const isUrgent = stage === "AWAITING_FEEDBACK" || stage === "DONE";
       voiceControlRef.current.speakText(currentInstruction, isUrgent);
     }
-  }, [currentInstruction, stage, voiceOnlyMode, autoSpeak]);
+  }, [currentInstruction, guidanceSeq, stage, voiceOnlyMode, autoSpeak]);
 
   // Auto-listen for spoken "Có" / "Không" confirmation in normal mode too (hands-free with Bluetooth E13)
   useEffect(() => {
@@ -375,9 +381,11 @@ export default function ActivityGuide({
 
     return () => {
       unregister();
-      voiceControl.stopDictation();
-      isInDictationModeRef.current = false;
-      setIsDictating(false);
+      if (isInDictationModeRef.current) {
+        voiceControl.stopDictation();
+        isInDictationModeRef.current = false;
+        setIsDictating(false);
+      }
     };
   }, [voiceOnlyMode]);
 
@@ -455,6 +463,9 @@ export default function ActivityGuide({
 
         setFrameUrl(`data:image/jpeg;base64,${result.frame}`);
         setCurrentInstruction(result.instruction);
+        if (typeof result.guidance_seq === "number") {
+          setGuidanceSeq(result.guidance_seq);
+        }
         setStage(result.stage);
         setDetectedObjects(result.detected_objects || []);
         setHandDetected(result.hand_detected || false);

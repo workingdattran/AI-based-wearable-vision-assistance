@@ -1214,8 +1214,8 @@ export class VoiceControlService {
     this.isDictationMode = false;
     this.dictationCallback = null;
 
-    // If command listener (Voice-Only Mode) is active, keep recognition hot with 0ms delay!
-    if (wasInDictation && this.isCommandModeActive) {
+    // Never kill Voice-Only Mode command listener when a tab unmounts or dictation ends!
+    if (this.isCommandModeActive) {
       if (!this.isRecognitionRunning && this.recognition) {
         this.isListening = true;
         this.scheduleRestart(50);
@@ -1224,8 +1224,10 @@ export class VoiceControlService {
       return;
     }
 
-    // Normal mode dictation finished -> stop recognition & release mic meter cleanly
-    this.stopListening();
+    // Only stop recognition if we were actually dictating in normal mode
+    if (wasInDictation) {
+      this.stopListening();
+    }
   }
 
   stopListening(): void {

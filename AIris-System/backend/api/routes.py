@@ -312,6 +312,7 @@ async def process_activity_frame():
             "guidance": result.get("guidance"),
             "stage": result.get("stage"),
             "instruction": result.get("instruction"),
+            "guidance_seq": result.get("guidance_seq", 0),
             "detected_objects": result.get("detected_objects", []),
             "hand_detected": result.get("hand_detected", False),
             "object_location": result.get("object_location"),
