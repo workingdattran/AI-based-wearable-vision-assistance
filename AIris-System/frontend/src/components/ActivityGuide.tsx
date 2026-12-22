@@ -219,7 +219,8 @@ export default function ActivityGuide({
       isInDictationModeRef.current = true;
       setIsDictating(true);
 
-      voiceControl.startDictation((dictatedText, isFinal) => {
+      // Continuous dictation stays hot with zero restart gaps until a clear Yes/No is detected
+      voiceControl.startDictation((dictatedText) => {
         if (cancelled || !awaitingFeedbackRef.current) return;
         const spoken = dictatedText.trim();
         if (!spoken) return;
@@ -233,32 +234,9 @@ export default function ActivityGuide({
           isInDictationModeRef.current = false;
           setIsDictating(false);
           handleFeedback(isYes, spoken);
-        } else if (isFinal) {
-          // Keep listening for a valid Yes/No if background noise was picked up
-          setTimeout(() => {
-            if (!cancelled && awaitingFeedbackRef.current && isInDictationModeRef.current) {
-              voiceControl.startDictation((t, f) => {
-                if (cancelled || !awaitingFeedbackRef.current) return;
-                const l = t.trim().toLowerCase();
-                if (/(?:^|\s)(đúng|có|phải|vâng|dạ|ừ|rồi|được|ok|yes)(?:\s|$)/.test(l)) {
-                  voiceControl.stopDictation();
-                  isInDictationModeRef.current = false;
-                  setIsDictating(false);
-                  handleFeedback(true, t.trim());
-                } else if (/(?:^|\s)(không|chưa|sai|nhầm|no)(?:\s|$)/.test(l)) {
-                  voiceControl.stopDictation();
-                  isInDictationModeRef.current = false;
-                  setIsDictating(false);
-                  handleFeedback(false, t.trim());
-                } else if (f) {
-                  // Ignore unrelated speech
-                }
-              }, true);
-            }
-          }, 250);
         }
-      }, true);
-    }, 500);
+      }, false, false);
+    }, 180);
 
     return () => {
       cancelled = true;
@@ -334,16 +312,20 @@ export default function ActivityGuide({
               setIsDictating(true);
               setTaskInput("");
               voiceControl.markUserInteracted();
-              voiceControl.speakText("Được rồi, bạn muốn tìm đồ vật gì?", false);
-              voiceControl.startDictation((dictatedText, isFinal) => {
-                const newText = dictatedText.trim();
-                if (!newText) return;
-                if (!isFinal) {
+              voiceControl.speakText("Bạn muốn tìm gì?", true);
+              voiceControl.startDictation(
+                (dictatedText, isFinal) => {
+                  const newText = dictatedText.trim();
+                  if (!newText) return;
+                  if (!isFinal) {
+                    setTaskInput(newText);
+                    return;
+                  }
                   setTaskInput(newText);
-                  return;
-                }
-                setTaskInput(newText);
-              }, false);
+                },
+                false,
+                false
+              );
             }
             break;
 
@@ -824,7 +806,7 @@ export default function ActivityGuide({
                             if (isInDictationModeRef.current && latestInterimTextRef.current) {
                               commitSpokenText(latestInterimTextRef.current);
                             }
-                          }, 700);
+                          }, 550);
                         }
                       }, true);
                     } else {
