@@ -21,6 +21,7 @@ from services.activity_guide_service import ActivityGuideService
 from services.scene_description_service import SceneDescriptionService
 from services.tts_service import TTSService
 from services.stt_service import STTService
+from services.metrics_logger import get_metrics_logger
 from models.schemas import (
     TaskRequest, TaskResponse, GuidanceResponse, 
     SceneDescriptionRequest, SceneDescriptionResponse,
@@ -288,14 +289,17 @@ async def process_activity_frame():
         frame = await camera_service.get_frame()
         if frame is None:
             raise HTTPException(status_code=404, detail="No frame available")
-        
+
+        t_proc0 = time.perf_counter()
+        capture_age_ms = max(0.0, (time.time() - camera_service.get_timestamp()) * 1000.0)
         result = await activity_guide_service.process_frame(frame)
-        
+        t_proc1 = time.perf_counter()
+
         # Encode processed frame (always process, even when idle, to show YOLO boxes)
         processed_frame = result.get("annotated_frame", frame)
         if processed_frame is None:
             processed_frame = frame
-        
+
         try:
             _, buffer = cv2.imencode('.jpg', processed_frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
             frame_bytes = buffer.tobytes()
@@ -306,7 +310,20 @@ async def process_activity_frame():
             _, buffer = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 75])
             frame_bytes = buffer.tobytes()
             frame_base64 = base64.b64encode(frame_bytes).decode()
-        
+        t_enc1 = time.perf_counter()
+
+        sample_id = get_metrics_logger().record_sample(
+            source=camera_service.source_type,
+            mode="activity_guide",
+            stage=str(result.get("stage") or "IDLE"),
+            target_object=activity_guide_service.display_target_name if activity_guide_service.target_objects else "-",
+            objects_count=len(result.get("detected_objects", [])),
+            hand_detected=bool(result.get("hand_detected", False)),
+            capture_age_ms=capture_age_ms,
+            ai_process_ms=(t_proc1 - t_proc0) * 1000.0,
+            encode_ms=(t_enc1 - t_proc1) * 1000.0,
+        )
+
         return {
             "frame": frame_base64,
             "guidance": result.get("guidance"),
@@ -318,6 +335,7 @@ async def process_activity_frame():
             "object_location": result.get("object_location"),
             "hand_location": result.get("hand_location"),
             "proximity": result.get("proximity"),
+            "sample_id": sample_id,
         }
     except HTTPException:
         raise
@@ -383,13 +401,30 @@ async def describe_current_scene(request: Optional[SceneDescribeRequest] = None)
             raise HTTPException(status_code=404, detail="No frame available")
 
         facing_towards = request.facing_towards_user if request else True
+        t_sd0 = time.perf_counter()
+        capture_age_ms = max(0.0, (time.time() - camera_service.get_timestamp()) * 1000.0)
         result = await scene_description_service.describe_frame(
             frame, camera_facing_towards_user=facing_towards
         )
+        t_sd1 = time.perf_counter()
 
         processed_frame = result.get("annotated_frame", frame)
         _, buffer = cv2.imencode('.jpg', processed_frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
         frame_base64 = base64.b64encode(buffer.tobytes()).decode()
+        t_sd2 = time.perf_counter()
+
+        sample_id = get_metrics_logger().record_sample(
+            source=camera_service.source_type,
+            mode="scene_description",
+            stage="DESCRIBE",
+            target_object="-",
+            objects_count=len(result.get("detected_objects", [])),
+            hand_detected=False,
+            capture_age_ms=capture_age_ms,
+            ai_process_ms=(t_sd1 - t_sd0) * 1000.0,
+            encode_ms=(t_sd2 - t_sd1) * 1000.0,
+            force=True,
+        )
 
         return {
             "frame": frame_base64,
@@ -398,6 +433,7 @@ async def describe_current_scene(request: Optional[SceneDescribeRequest] = None)
             "detected_objects": result.get("detected_objects", []),
             "timestamp": result.get("timestamp"),
             "processing_time_ms": result.get("processing_time_ms", 0),
+            "sample_id": sample_id,
         }
     except HTTPException:
         raise
@@ -419,6 +455,14 @@ async def clear_scene_history():
     scene_description_service = get_scene_description_service()
     scene_description_service.clear_history()
     return {"status": "success", "message": "Đã xóa lịch sử mô tả"}
+
+
+@router.get("/metrics/status")
+async def get_live_metrics_status():
+    """Get live continuous telemetry sampling status & latest Sample_ID"""
+    logger = get_metrics_logger()
+    logger.flush_excel()
+    return logger.get_summary()
 
 # ==================== Text-to-Speech Endpoints ====================
 

@@ -31,10 +31,10 @@
 // ============================================================================
 // 1. WI-FI CONFIGURATION
 // ============================================================================
-// Default Wi-Fi fallback (used if no Wi-Fi has been saved via Setup WiFi UI).
-// Leave empty "" to boot directly into "ESP32-CAM-SETUP" AP mode for UI setup.
-const char *DEFAULT_WIFI_SSID = "CuManhGiau";
-const char *DEFAULT_WIFI_PASSWORD = "0915088928";
+// Default Wi-Fi fallback (leave empty "" to boot into "ESP32-CAM-SETUP" AP mode
+// and configure Wi-Fi from the AIris Web UI, or enter your local SSID/password).
+const char *DEFAULT_WIFI_SSID = "T4";
+const char *DEFAULT_WIFI_PASSWORD = "123456789";
 
 const char *SETUP_AP_SSID = "ESP32-CAM-SETUP";
 
@@ -185,9 +185,9 @@ static esp_err_t stream_handler(httpd_req_t *req) {
   httpd_resp_set_hdr(req, "Access-Control-Allow-Origin", "*");
   httpd_resp_set_hdr(req, "Cache-Control", "no-cache, no-store, must-revalidate");
 
-  // Cap MJPEG stream: 25 FPS (40ms) for cool OV2640, 18 FPS (55ms) for warmer OV5640/OV3660
+  // Cap MJPEG stream: 30 FPS (33ms) for cool OV2640, 18 FPS (55ms) for warmer OV5640/OV3660
   sensor_t *s = esp_camera_sensor_get();
-  const int64_t min_frame_us = (s && s->id.PID == OV2640_PID) ? 40000 : 55000;
+  const int64_t min_frame_us = (s && s->id.PID == OV2640_PID) ? 33000 : 55000;
 
   while (true) {
     int64_t frame_start_us = esp_timer_get_time();
@@ -437,16 +437,16 @@ static bool initCamera() {
   config.pin_pwdn = PWDN_GPIO_NUM;
   config.pin_reset = RESET_GPIO_NUM;
 
-  config.xclk_freq_hz = 20000000;  // 16MHz reduces sensor heat & bus noise
+  config.xclk_freq_hz = 20000000;  // 20MHz for high-FPS OV2640 streaming
   config.pixel_format = PIXFORMAT_JPEG;
 
   if (psramFound()) {
     config.frame_size = FRAMESIZE_VGA;       // 640x480 default
-    config.jpeg_quality = 16;                // 12..15 sweet spot
-    config.fb_count = 3;                     // Double buffering in PSRAM
+    config.jpeg_quality = 16;                // Balanced JPEG size for fast Wi-Fi transfer
+    config.fb_count = 3;                     // Triple buffering in 8MB OPI PSRAM
     config.fb_location = CAMERA_FB_IN_PSRAM;
     config.grab_mode = CAMERA_GRAB_LATEST;   // Always drop stale frame on-chip
-    Serial.printf("[CAM] PSRAM detected (%u bytes free). VGA + fb_count=2 + GRAB_LATEST.\n",
+    Serial.printf("[CAM] PSRAM detected (%u bytes free). VGA + fb_count=3 + GRAB_LATEST.\n",
                   (unsigned int)ESP.getFreePsram());
   } else {
     config.frame_size = FRAMESIZE_QVGA;
@@ -474,20 +474,23 @@ static bool initCamera() {
     s->set_aec2(s, 1);
 
     if (s->id.PID == OV3660_PID) {
+      setCpuFrequencyMhz(160);
       s->set_vflip(s, 1);
       s->set_brightness(s, 1);
       s->set_saturation(s, -2);
       s->set_awb_gain(s, 0);
       s->set_framesize(s, psramFound() ? FRAMESIZE_VGA : FRAMESIZE_QVGA);
-      Serial.println("[CAM] Applied OV3660 tuning.");
+      Serial.println("[CAM] Applied OV3660 tuning (CPU 160MHz).");
     } else if (s->id.PID == OV5640_PID) {
+      setCpuFrequencyMhz(160);
       s->set_awb_gain(s, 0);
       s->set_aec2(s, 0);
       s->set_quality(s, 15);
       s->set_framesize(s, psramFound() ? FRAMESIZE_VGA : FRAMESIZE_QVGA);
-      Serial.println("[CAM] Applied OV5640 tuning (aec2=0, quality=15).");
+      Serial.println("[CAM] Applied OV5640 tuning (CPU 160MHz, aec2=0, quality=15).");
     } else {
       s->set_awb_gain(s, 1);
+      Serial.println("[CAM] Applied OV2640 high-FPS tuning (CPU 240MHz, XCLK 20MHz, fb_count=3).");
     }
   }
 
@@ -563,7 +566,7 @@ static void connectWiFi() {
 // 7. ARDUINO ENTRY POINTS
 // ============================================================================
 void setup() {
-  setCpuFrequencyMhz(240);  // 240MHz is plenty for 18 FPS MJPEG & lowers heat
+  setCpuFrequencyMhz(240);  // 240MHz for max OV2640 Wi-Fi throughput (auto-stepped to 160MHz for OV5640/OV3660)
   Serial.begin(115200);
   Serial.setDebugOutput(false);
   delay(500);

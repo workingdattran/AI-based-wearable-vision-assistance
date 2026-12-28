@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 from api.routes import router, set_global_services
 from services.camera_service import CameraService
 from services.model_service import ModelService
+from services.metrics_logger import get_metrics_logger
 
 # Load .env file - try multiple locations
 backend_dir = Path(__file__).parent
@@ -57,6 +58,7 @@ async def lifespan(app: FastAPI):
     yield
 
     print("Shutting down AIris backend...")
+    get_metrics_logger().flush_excel()
     await camera_service.cleanup()
     await model_service.cleanup()
 
